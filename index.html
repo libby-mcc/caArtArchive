@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Computer Art Atlas</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #fff;
+        color: #1c2333;
+        font-family: "Helvetica Neue", Arial, sans-serif;
+        font-size: 14px;
+        overflow: hidden;
+      }
+      svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+        cursor: grab;
+      }
+
+      .link {
+        stroke: #2340c8;
+        stroke-width: 1;
+        opacity: 0;
+      }
+      .entity {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .entity text {
+        font-size: 11px;
+        fill: #1c2333;
+      }
+      .work {
+        cursor: pointer;
+        transition: opacity 0.2s;
+      }
+      .work .frame {
+        fill: none;
+        stroke: #2340c8;
+        stroke-width: 2;
+        opacity: 0;
+      }
+
+      /* when something is selected */
+      .focus .work {
+        opacity: 0.12;
+      }
+      .focus .work.on {
+        opacity: 1;
+      }
+      .focus .work.selected .frame {
+        opacity: 1;
+      }
+      .focus .entity.on {
+        opacity: 1;
+      }
+      .focus .link.on {
+        opacity: 0.6;
+      }
+
+      #panel {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 340px;
+        max-width: 90vw;
+        background: #fff;
+        border-left: 1px solid #e3e6eb;
+        padding: 20px 24px;
+        overflow-y: auto;
+        box-sizing: border-box;
+        transform: translateX(100%);
+        transition: transform 0.25s;
+      }
+      #panel.open {
+        transform: none;
+      }
+      #panel h2 {
+        margin: 8px 0 4px;
+        font-size: 20px;
+        font-weight: 500;
+      }
+      #panel h3 {
+        margin: 22px 0 6px;
+        font-size: 12px;
+        color: #4f4f4f;
+        font-weight: 400;
+      }
+      #panel p {
+        margin: 0 0 6px;
+        line-height: 1.5;
+      }
+      #panel .muted {
+        color: #4f4f4f;
+      }
+      #panel .caption {
+        font-family: Georgia, serif;
+        font-style: italic;
+      }
+      #panel button.link-btn {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: #2340c8;
+        cursor: pointer;
+        font: inherit;
+        text-align: left;
+      }
+      #panel .inst-type {
+        font-size: 12px;
+        color: #687082;
+      }
+      #close {
+        float: right;
+        background: none;
+        border: 1px solid #e3e6eb;
+        border-radius: 999px;
+        padding: 3px 10px;
+        cursor: pointer;
+        font: inherit;
+      }
+
+      /* ---------- Entry screen ---------- */
+      #intro {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        padding: 0 10vw;
+        background: rgba(255, 255, 255, 0.55);
+        -webkit-backdrop-filter: blur(4px);
+        backdrop-filter: blur(4px);
+        cursor: pointer;
+        transition: opacity 0.6s;
+      }
+      #intro.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #intro h1 {
+        margin: 0 0 24px;
+        max-width: 14ch;
+        font-size: clamp(40px, 7vw, 96px);
+        font-weight: 300;
+        line-height: 1.05;
+        letter-spacing: -0.02em;
+      }
+      #intro h1 .date {
+        display: block;
+        margin-top: 0.4em;
+        line-height: 1.2;
+        font-size: 0.3em;
+        letter-spacing: 0;
+        white-space: nowrap;
+        color: #000000;
+      }
+      #intro p {
+        margin: 0;
+        max-width: 60ch;
+        font-size: 16px;
+        line-height: 1.6;
+      }
+      #intro .start {
+        margin-top: 48px;
+        font-size: 12px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: #2340c8;
+      }
+
+      /* links keep the same blue in every state */
+      a,
+      a:link,
+      a:visited,
+      a:hover,
+      a:active,
+      a:focus {
+        color: #2340c8;
+      }
+
+      /* ---------- Contributors ---------- */
+      #credits-btn svg {
+        width: 18px;
+        height: 18px;
+        cursor: inherit;
+      }
+      #credits-btn {
+        position: fixed;
+        top: 16px;
+        left: 16px;
+        z-index: 5;
+        width: 32px;
+        height: 32px;
+        display: grid;
+        place-items: center;
+        padding: 0;
+        background: rgba(255, 255, 255, 0.8);
+        border: 1px solid #e3e6eb;
+        border-radius: 999px;
+        color: #1c2333;
+        cursor: pointer;
+      }
+      #credits-btn:hover,
+      #credits-btn[aria-expanded="true"] {
+        color: #2340c8;
+        border-color: #2340c8;
+      }
+      #credits {
+        position: fixed;
+        top: 56px;
+        left: 16px;
+        z-index: 5;
+        width: 300px;
+        max-width: calc(100vw - 32px);
+        max-height: calc(100vh - 72px);
+        overflow-y: auto;
+        box-sizing: border-box;
+        padding: 16px 20px;
+        background: rgba(255, 255, 255, 0.85);
+        -webkit-backdrop-filter: blur(6px);
+        backdrop-filter: blur(6px);
+        border: 1px solid #e3e6eb;
+      }
+      #credits[hidden] {
+        display: none;
+      }
+      #credits h2 {
+        margin: 0 0 12px;
+        font-size: 12px;
+        font-weight: 400;
+        color: #4f4f4f;
+      }
+      #credits h2.section {
+        margin-top: 20px;
+        padding-top: 16px;
+        border-top: 1px solid #e3e6eb;
+      }
+      #credits ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      #credits li {
+        margin-bottom: 12px;
+        line-height: 1.4;
+      }
+      #credits li:last-child {
+        margin-bottom: 0;
+      }
+      #credits .name {
+        font-weight: 600;
+      }
+      #credits .affil,
+      #credits .role {
+        display: block;
+        color: #4f4f4f;
+      }
+    </style>
+  </head>
+  <body>
+    <svg id="canvas"></svg>
+    <aside id="panel"></aside>
+
+    <button
+      id="credits-btn"
+      aria-label="Contributors"
+      aria-expanded="false"
+      aria-controls="credits"
+    >
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        aria-hidden="true"
+      >
+        <path d="M4 7h16M4 12h16M4 17h16" />
+      </svg>
+    </button>
+    <section id="credits" hidden>
+      <h2>Contributors</h2>
+      <p>
+        <i>This project was started in 2026 at Carnegie Mellon University.</i>
+      </p>
+      <ul>
+        <li>
+          <span class="name"
+            ><a
+              href="https://elizabethmccaffrey.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Elizabeth McCaffrey</a
+            ></span
+          >
+          <span class="affil">Computational Design</span>
+          <span class="role">Project Lead & Web Design</span>
+        </li>
+        <li>
+          <span class="name">Victoria Bello</span>
+          <span class="affil">Computational Cultural Studies</span>
+          <span class="role">Data & Image Collection</span>
+        </li>
+        <li>
+          <span class="name">Jeremiah Cochran</span>
+          <span class="affil">Department</span>
+          <span class="role">Archival Research Synthesis</span>
+        </li>
+        <li>
+          <span class="name">Ellie Lee</span>
+          <span class="affil">Department</span>
+          <span class="role">Data Assistant</span>
+        </li>
+      </ul>
+
+      <h2 class="section">Data sources</h2>
+      <ul class="sources">
+        <li>
+          <a
+            href="https://elizabethmccaffrey.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Bitsavers Magazine Archive</a
+          >
+          <span class="affil"
+            >High quality scans of the <i>Computers and Automation</i> issues
+            were sourced from this archive.</span
+          >
+        </li>
+        <li>
+          <a
+            href="https://www.ragnardigital.art/"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Ragnar Digital</a
+          >,
+          <a
+            href="https://dam.org/museum/"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Digital Art Museum</a
+          >,
+          <a
+            href="http://dada.compart-bremen.de/browse/artwork"
+            target="_blank"
+            rel="noopener noreferrer"
+            >compArt Bremen</a
+          >,
+          <a
+            href="https://www.vam.ac.uk/collections/digital-art-design"
+            target="_blank"
+            rel="noopener noreferrer"
+            >V&A Museum</a
+          >
+          <span class="affil"
+            >These archival sources were used for research into the greater body
+            of work of the artists. More generally, they also represent key
+            resources for the documentation of computer art.</span
+          >
+        </li>
+      </ul>
+    </section>
+    <script>
+      const creditsBtn = document.getElementById("credits-btn");
+      const creditsBox = document.getElementById("credits");
+      const setCredits = (open) => {
+        creditsBox.hidden = !open;
+        creditsBtn.setAttribute("aria-expanded", open);
+      };
+      creditsBtn.addEventListener("click", () => setCredits(creditsBox.hidden));
+      document.addEventListener("click", (ev) => {
+        if (!creditsBox.contains(ev.target) && !creditsBtn.contains(ev.target))
+          setCredits(false);
+      });
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") setCredits(false);
+      });
+    </script>
+
+    <div id="intro">
+      <h1>Atlas of Computational Art <span class="date">(1963–1973)</span></h1>
+      <p>
+        From 1963–1973 the magazine <i>Computers and Automation</i> published a
+        yearly section in August showcasing developments in computer art. Works
+        from many well known artists but also others who are scarcely mentioned
+        in contemporary archives were published. This living atlas seeks to
+        document these pioneering computational artists, showing connections
+        across equipment, institution, and individual to expand scholarship in
+        the history of the computational image.
+      </p>
+      <p class="start">Click anywhere to start exploring</p>
+    </div>
+    <script>
+      const intro = document.getElementById("intro");
+      const hideIntro = () => intro.classList.add("hidden");
+      intro.addEventListener("click", hideIntro);
+      document.addEventListener("keydown", hideIntro, { once: true });
+    </script>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+    <script src="data.js"></script>
+    <script src="atlas.js"></script>
+  </body>
+</html>
