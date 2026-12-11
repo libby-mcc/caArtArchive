@@ -20,6 +20,27 @@ const esc = (s) =>
 const titleOf = (e) =>
   !e.title || e.title === "unknown" ? "Untitled" : e.title;
 
+// Archives shown in the person panel, in display order
+const ARCHIVES = [
+  ["vam", "V&A"],
+  ["compart", "compArt"],
+  ["ragnar_digital", "Ragnar Digital"],
+  ["dam", "Digital Art Museum"],
+];
+
+// Styles for the person view (kept here so index.html doesn't need changes)
+document.head.insertAdjacentHTML(
+  "beforeend",
+  `<style>
+  .focus .entity.on { pointer-events: auto; }
+  .entity.person { cursor: pointer; }
+  #panel .archive { display: flex; justify-content: space-between; gap: 12px;
+    padding: 4px 0; border-bottom: 1px solid #eef0f3; margin: 0; }
+  #panel .archive .absent { color: #687082; }
+  #panel .summary { margin-top: 8px; }
+</style>`,
+);
+
 // ---------- Build graph: artworks + people + institutions + equipment ----------
 const person = Object.fromEntries(D.people.map((p) => [p.person_id, p]));
 const instInfo = Object.fromEntries(
@@ -60,6 +81,7 @@ D.credits.forEach((c) => {
     "person:" + c.person_id,
     "person",
     (person[c.person_id] || c).name,
+    { pid: c.person_id },
   );
   links.push({ source: c.entry_id, target: p.id, role: c.role_printed });
 });
@@ -77,6 +99,12 @@ const maxDegree = d3.max(nodes, (n) => (n.type === "work" ? 0 : degree(n.id)));
 const radius = d3.scaleSqrt().domain([1, maxDegree]).range([2, 5]);
 const edgeWidth = d3.scaleLinear().domain([1, maxDegree]).range([0.45, 2]);
 const dotOpacity = d3.scaleLinear().domain([1, maxDegree]).range([0.25, 1]);
+
+// a person with archive checks done and nothing found anywhere
+const unrecorded = (d) => {
+  const p = d.type === "person" && person[d.pid];
+  return !!p && p.checked && p.archive_total === 0;
+};
 
 // ---------- Placeholder drawing (seeded by entry ID) ----------
 function placeholderPath(id) {
@@ -120,12 +148,20 @@ const entitySel = root
   .selectAll("g")
   .data(nodes.filter((n) => n.type !== "work"))
   .join("g")
-  .attr("class", "entity");
+  .attr("class", (d) => "entity " + d.type)
+  .on("click", (ev, d) => {
+    if (d.type !== "person") return;
+    ev.stopPropagation();
+    selectPerson(d.pid);
+  });
+// filled dot = found in at least one archive; hollow ring = found in none
 entitySel
   .append("circle")
   .attr("r", (d) => radius(degree(d.id)))
-  .attr("fill", "#0d2697") // same blue as the links
-  .attr("fill-opacity", (d) => dotOpacity(degree(d.id)));
+  .attr("fill", (d) => (unrecorded(d) ? "#fff" : "#0d2697")) // same blue as the links
+  .attr("fill-opacity", (d) => (unrecorded(d) ? 1 : dotOpacity(degree(d.id))))
+  .attr("stroke", (d) => (unrecorded(d) ? "#0d2697" : "none"))
+  .attr("stroke-width", 1.2);
 entitySel
   .append("text")
   .attr("x", (d) => radius(degree(d.id)) + 4)
@@ -236,30 +272,48 @@ workSel.call(
     }),
 );
 
-// ---------- Selection ----------
+// ---------- Shared helpers ----------
 const panel = document.getElementById("panel");
 
+function highlight(entityIds, workIds, selectedWork) {
+  root.classed("focus", true);
+  workSel
+    .classed("on", (n) => workIds.has(n.id))
+    .classed("selected", (n) => n.id === selectedWork);
+  entitySel.classed("on", (n) => entityIds.includes(n.id));
+  linkSel.classed(
+    "on",
+    (l) => entityIds.includes(l.target.id) && workIds.has(l.source.id),
+  );
+}
+
+// a person's name as a button that opens their panel
+const personBtn = (pid, name) =>
+  `<button class="link-btn" data-person="${esc(pid)}">${esc(name)}</button>`;
+
+function wirePanel() {
+  panel
+    .querySelectorAll("[data-id]")
+    .forEach((b) => (b.onclick = () => select(b.dataset.id)));
+  panel
+    .querySelectorAll("[data-person]")
+    .forEach((b) => (b.onclick = () => selectPerson(b.dataset.person)));
+  panel.classList.add("open");
+  panel.scrollTop = 0;
+}
+
+// ---------- Select a work ----------
 function select(id) {
   const d = byId[id],
     e = d.e;
   const entities = nbrs[id] || []; // people / institution / equipment of this work
   const works = new Set([id]);
   entities.forEach((n) => (nbrs[n] || []).forEach((w) => works.add(w))); // works sharing them
-
-  root.classed("focus", true);
-  workSel
-    .classed("on", (n) => works.has(n.id))
-    .classed("selected", (n) => n.id === id);
-  entitySel.classed("on", (n) => entities.includes(n.id));
-  linkSel.classed(
-    "on",
-    (l) => entities.includes(l.target.id) && works.has(l.source.id),
-  );
+  highlight(entities, works, id);
 
   // side panel
   const groups = entities.map((n) => ({
-    label: byId[n].label,
-    type: byId[n].type,
+    node: byId[n],
     others: (nbrs[n] || []).filter((w) => w !== id).map((w) => byId[w]),
   }));
   const credits = D.credits.filter((c) => c.entry_id === id);
@@ -267,7 +321,7 @@ function select(id) {
 
   panel.innerHTML = `
     <h2><strong>${esc(titleOf(e))}</strong></h2>
-    <p>${credits.length ? `<strong>${credits.map((c) => esc(c.name)).join(", ")}</strong>` : `<strong class="muted">No person credited</strong>`} ${esc(e.year)}</p>
+    <p>${credits.length ? `<strong>${credits.map((c) => personBtn(c.person_id, (person[c.person_id] || c).name)).join(", ")}</strong>` : `<strong class="muted">No person credited</strong>`} ${esc(e.year)}</p>
     ${e.cover === "yes" ? `<p class="muted"> Cover Art</p>` : ""}    
     ${known(e.caption) ? `<p class="caption">“${esc(e.caption)} (pg. ${esc(e.page)}).”</p>` : `<p class="muted">Page ${esc(e.page)}</p>`}
     <h3>Institution</h3><p>${insts.length ? insts.map((i) => esc(i) + (instInfo[i] && known(instInfo[i].type) ? ` <span class="inst-type">(${esc(TYPE_LABELS[instInfo[i].type] || instInfo[i].type)})</span>` : "")).join("<br>") : '<span class="muted">Not stated</span>'}</p>    <h3>Equipment</h3><p>${known(e.equipment) ? esc(e.equipment) : '<span class="muted">Not stated</span>'}</p>
@@ -277,17 +331,63 @@ function select(id) {
         .filter((g) => g.others.length)
         .map(
           (g) => `
-      <p><strong>${esc(g.label)}</strong><br>
+      <p><strong>${g.node.type === "person" ? personBtn(g.node.pid, g.node.label) : esc(g.node.label)}</strong><br>
       ${g.others.map((o) => `<button class="link-btn" data-id="${o.id}">${esc(o.label)}, ${esc(o.e.year)}</button>`).join("<br>")}</p>`,
         )
         .join("") ||
       `<p class="muted">No shared people, institutions, or equipment</p>`
     }
   `;
-  panel.classList.add("open");
-  panel
-    .querySelectorAll(".link-btn")
-    .forEach((b) => (b.onclick = () => select(b.dataset.id)));
+  wirePanel();
+}
+
+// ---------- Select a person ----------
+function selectPerson(pid) {
+  const p = person[pid];
+  const nodeId = "person:" + pid;
+  if (!p || !byId[nodeId]) return;
+  const workIds = new Set(nbrs[nodeId] || []);
+  highlight([nodeId], workIds, null);
+
+  const credits = D.credits.filter((c) => c.person_id === pid);
+  const works = [...workIds]
+    .map((w) => byId[w].e)
+    .sort((a, b) => a.year - b.year);
+  const years = [...new Set(works.map((w) => w.year))].sort();
+  const roles = [...new Set(credits.map((c) => c.role).filter(known))];
+  const variants = known(p.name_variants) ? p.name_variants : "";
+
+  const archiveRow = (label, value) =>
+    `<p class="archive"><span>${label}</span>${value}</p>`;
+  const recordCell = (n) =>
+    n === null || n === undefined
+      ? '<span class="absent">Not checked</span>'
+      : n > 0
+        ? `<span>${n} ${n === 1 ? "record" : "records"}</span>`
+        : '<span class="absent">Not found</span>';
+  const yesNo = (found) =>
+    found ? "<span>Yes</span>" : '<span class="absent">Not found</span>';
+
+  const summary = !p.checked
+    ? "Archive checks not done yet."
+    : p.archive_total === 0
+      ? "Not found in any of the four archives checked."
+      : `Found in ${p.archives_found} of 4 archives (${p.archive_total} records in total).`;
+
+  panel.innerHTML = `
+    <h2><strong>${esc(p.name)}</strong></h2>
+    ${variants ? `<p class="muted">Also printed as ${esc(variants)}</p>` : ""}
+    <h3>In Computers and Automation</h3>
+    <p>${works.length} ${works.length === 1 ? "work" : "works"}, ${years.join(", ")}</p>
+    ${roles.length ? `<h3 class="muted">Credited</h3>` : ""}
+    <p>${works.map((w) => `<button class="link-btn" data-id="${w.entry_id}">${esc(titleOf(w))}, ${esc(w.year)}</button>`).join("<br>")}</p>
+    <h3>In today's archives</h3>
+    ${ARCHIVES.map(([key, label]) => archiveRow(label, recordCell(p.records?.[key]))).join("")}
+    ${archiveRow("Wikipedia", yesNo(p.wikipedia === "yes"))}
+    ${archiveRow("Wikidata", yesNo(!!p.wikidata))}
+    <p class="summary muted">${summary}</p>
+  `;
+  wirePanel();
 }
 
 function clear() {
